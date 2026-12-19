@@ -96,9 +96,16 @@ class OutcomeConstraintTest(TestCase):
             self.assertTrue(len(deprecation_warnings) > 0)
 
         self.assertEqual(oc.metric_names, ["foo"])
+        self.assertFalse(oc.is_scalarized)
         self.assertEqual(oc.op, ComparisonOp.GEQ)
         self.assertEqual(oc.bound, 0.0)
         self.assertTrue(oc.relative)
+
+        scalarized = OutcomeConstraint(
+            expression="2 * foo - bar <= 10",
+            metric_name_to_signature={"foo": "foo", "bar": "bar"},
+        )
+        self.assertTrue(scalarized.is_scalarized)
 
         # Cannot specify both expression and metric
         with self.assertRaisesRegex(UserInputError, "Cannot specify both"):
@@ -226,6 +233,45 @@ class OutcomeConstraintTest(TestCase):
         )
         self.assertEqual(oc3.bound, 0.0)
         self.assertTrue(oc3.relative)
+
+        oc4 = OutcomeConstraint(
+            expression="latency estimate - p95 <= 0.95 * baseline",
+            metric_name_to_signature={"latency estimate - p95": "latency_p95"},
+        )
+        self.assertEqual(oc4.metric_names, ["latency estimate - p95"])
+        self.assertEqual(oc4.bound, -5.0)
+        self.assertTrue(oc4.relative)
+
+    def test_baseline_in_metric_name(self) -> None:
+        for name in ("baseline_latency", "model.baseline", "latency vs baseline"):
+            for rhs, bound, relative in (
+                ("10", 10.0, False),
+                ("0.95 * baseline", -5.0, True),
+                ("0 * baseline", -100.0, True),
+            ):
+                with self.subTest(name=name, rhs=rhs):
+                    constraint = OutcomeConstraint(
+                        expression=f"{name} <= {rhs}",
+                        metric_name_to_signature={name: name},
+                    )
+                    self.assertEqual(constraint.metric_names, [name])
+                    self.assertEqual(constraint.op, ComparisonOp.LEQ)
+                    self.assertEqual(constraint.bound, bound)
+                    self.assertEqual(constraint.relative, relative)
+
+    def test_metric_name_to_weight(self) -> None:
+        """metric_name_to_weight maps metric names (not signatures) to weights."""
+        single = OutcomeConstraint(
+            expression="cost <= 5",
+            metric_name_to_signature={"cost": "canonical_cost"},
+        )
+        self.assertEqual(single.metric_name_to_weight, {"cost": 1.0})
+
+        weighted = OutcomeConstraint(
+            expression="2 * cost - 0.5 * latency <= 10",
+            metric_name_to_signature={"cost": "canonical_cost", "latency": "latency"},
+        )
+        self.assertEqual(weighted.metric_name_to_weight, {"cost": 2.0, "latency": -0.5})
 
 
 class ObjectiveThresholdTest(TestCase):
